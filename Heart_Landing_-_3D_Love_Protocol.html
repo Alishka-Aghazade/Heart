@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Heart Landing</title>
+
+  <!-- Google Fonts: Inter, Fira Code, Space Grotesk (matching original index.css) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Three.js r128 for 3D Volumetric Heart Scene -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    /* ==========================================================================
+       Theme Variables & Base Reset (Ported from src/index.css)
+       ========================================================================== */
+    :root {
+      --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --font-mono: "Fira Code", monospace;
+      --font-display: "Space Grotesk", sans-serif;
+
+      --color-bg: #090909;
+      --color-pink-soft: #ff8fa3;
+      --color-pink-deep: #ff4d6d;
+      --color-brand-red: #ff0a54;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    ::selection {
+      background: rgba(255, 10, 84, 0.3);
+      color: #ffffff;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--color-bg);
+      color: #ffffff;
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Subtle radial ambient depth behind the terminal and 3D heart */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(
+        circle at 50% 50%,
+        rgba(255, 10, 84, 0.06) 0%,
+        rgba(9, 9, 9, 0.96) 65%,
+        #090909 100%
+      );
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* CRT / Protocol Scanline Animation (from src/index.css) */
+    .scanline {
+      width: 100%;
+      height: 110px;
+      z-index: 20;
+      background: linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0) 0%,
+        rgba(255, 77, 109, 0.04) 50%,
+        rgba(0, 0, 0, 0) 100%
+      );
+      opacity: 0.45;
+      position: fixed;
+      bottom: 100%;
+      left: 0;
+      pointer-events: none;
+      animation: scanline 10s linear infinite;
+    }
+
+    @keyframes scanline {
+      0% { bottom: 100%; }
+      100% { bottom: -110px; }
+    }
+
+    /* Blinking Terminal Cursor */
+    .terminal-cursor {
+      display: inline-block;
+      width: 2px;
+      height: 1.1em;
+      background-color: var(--color-pink-deep);
+      vertical-align: text-bottom;
+      margin-left: 3px;
+      animation: blink 1s step-end infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 0; }
+      50% { opacity: 1; }
+    }
+
+    /* Soft Neon Pink Text Glow */
+    .glow-text {
+      text-shadow:
+        0 0 10px rgba(255, 77, 109, 0.5),
+        0 0 20px rgba(255, 77, 109, 0.3);
+    }
+
+    /* ==========================================================================
+       Landing Terminal Overlay (Ported from src/App.tsx)
+       ========================================================================== */
+    #terminal-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      cursor: pointer;
+      transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #terminal-screen.hidden-phase {
+      opacity: 0;
+      transform: scale(1.04);
+      pointer-events: none;
+    }
+
+    .terminal-box {
+      width: 100%;
+      max-width: 540px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.85rem;
+      font-family: var(--font-mono);
+    }
+
+    .terminal-line-system {
+      font-size: clamp(0.82rem, 2.3vw, 0.98rem);
+      color: var(--color-pink-deep);
+      letter-spacing: 0.01em;
+      line-height: 1.5;
+      min-height: 1.5em;
+    }
+
+    .terminal-line-status {
+      font-size: clamp(0.88rem, 2.5vw, 1.05rem);
+      color: #f3f4f6;
+      letter-spacing: 0.01em;
+      line-height: 1.5;
+      min-height: 1.5em;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.4s ease, transform 0.4s ease;
+    }
+
+    .terminal-line-status.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .prompt-arrow {
+      color: var(--color-pink-deep);
+      font-weight: 600;
+      margin-right: 0.45rem;
+    }
+
+    /* Action Area: Decrypt Button & Hint */
+    .decrypt-action-wrapper {
+      width: 100%;
+      margin-top: 1.35rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.5s ease, transform 0.5s ease;
+      pointer-events: none;
+    }
+
+    .decrypt-action-wrapper.ready {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .decrypt-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      padding: 0.85rem 1.75rem;
+      border-radius: 0.5rem;
+      border: 1px solid rgba(255, 143, 163, 0.35);
+      background: linear-gradient(135deg, #ff0a54 0%, #e01e5a 100%);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: clamp(0.85rem, 2.4vw, 0.95rem);
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow:
+        0 0 22px rgba(255, 10, 84, 0.45),
+        0 4px 16px rgba(0, 0, 0, 0.5);
+      transition:
+        transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1),
+        box-shadow 0.25s ease,
+        background 0.25s ease;
+    }
+
+    .decrypt-btn:hover {
+      transform: translateY(-2px) scale(1.03);
+      box-shadow:
+        0 0 32px rgba(255, 10, 84, 0.72),
+        0 6px 22px rgba(0, 0, 0, 0.6);
+    }
+
+    .decrypt-btn:active {
+      transform: scale(0.97);
+    }
+
+    .decrypt-btn svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+
+    .click-hint {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: #737373;
+      letter-spacing: 0.02em;
+    }
+
+    /* ==========================================================================
+       3D Canvas Container (Ported from HeartScene.tsx & TextHeart.tsx)
+       ========================================================================== */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      transition: opacity 1.1s ease-out;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #canvas-container.active {
+      opacity: 1;
+    }
+
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle Replay / Reset Button in Bottom-Right Corner (Unobtrusive) */
+    .corner-controls {
+      position: fixed;
+      bottom: 1.15rem;
+      right: 1.15rem;
+      z-index: 18;
+      display: flex;
+      gap: 0.5rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease 1.5s;
+    }
+
+    .corner-controls.visible {
+      opacity: 0.45;
+      pointer-events: auto;
+    }
+
+    .corner-controls.visible:hover {
+      opacity: 1;
+    }
+
+    .mini-icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 77, 109, 0.25);
+      background: rgba(18, 18, 18, 0.75);
+      backdrop-filter: blur(8px);
+      color: var(--color-pink-soft);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .mini-icon-btn:hover {
+      transform: scale(1.08);
+      border-color: var(--color-pink-deep);
+      color: #ffffff;
+    }
+
+    /* Fallback Error Banner (No alert() used) */
+    #error-banner {
+      display: none;
+      position: fixed;
+      top: 1rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      background: rgba(30, 10, 15, 0.95);
+      border: 1px solid var(--color-pink-deep);
+      color: #fecdd3;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      padding: 0.75rem 1.25rem;
+      border-radius: 0.5rem;
+      text-align: center;
+      max-width: 90vw;
+    }
+  </style>
+</head>
+<body>
+  <!-- Ambient Background & Scanline Overlay -->
+  <div class="ambient-bg"></div>
+  <div class="scanline"></div>
+
+  <!-- Error Message Box (in case Three.js CDN fails offline) -->
+  <div id="error-banner"></div>
+
+  <!-- Phase 1: Terminal Initialization & Decryption Prompt -->
+  <main id="terminal-screen" role="button" tabindex="0" aria-label="Decrypt message">
+    <div class="terminal-box">
+      <div class="terminal-line-system glow-text">
+        <span id="typed-system-text"></span><span id="system-cursor" class="terminal-cursor"></span>
+      </div>
+
+      <div id="status-line-1" class="terminal-line-status">
+        <span class="prompt-arrow">&gt;</span><span id="status-text-1">One encrypted package found for Zara.</span>
+      </div>
+
+      <div id="decrypt-wrapper" class="decrypt-action-wrapper">
+        <button id="decrypt-btn" class="decrypt-btn" type="button">
+          <!-- Lock Icon SVG -->
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span>DECRYPT MESSAGE</span>
+        </button>
+        <span class="click-hint">(or just click anywhere)</span>
+      </div>
+    </div>
+  </main>
+
+  <!-- Phase 2: 3D Volumetric "I love you" Heart Canvas -->
+  <div id="canvas-container"></div>
+
+  <!-- Discreet Replay Control -->
+  <div id="corner-controls" class="corner-controls">
+    <button id="replay-btn" class="mini-icon-btn" type="button" title="Replay animation" aria-label="Replay animation">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="1 4 1 10 7 10"></polyline>
+        <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+      </svg>
+    </button>
+  </div>
+
+  <script>
+    /**
+     * ==========================================================================
+     * Heart Landing - Single-File Application
+     * Combines Terminal Boot Sequence (App.tsx) + 3D Text Heart (HeartScene.tsx & TextHeart.tsx)
+     * ==========================================================================
+     */
+    (function () {
+      "use strict";
+
+      // DOM References
+      const terminalScreen = document.getElementById("terminal-screen");
+      const typedSystemText = document.getElementById("typed-system-text");
+      const systemCursor = document.getElementById("system-cursor");
+      const statusLine1 = document.getElementById("status-line-1");
+      const statusText1 = document.getElementById("status-text-1");
+      const decryptWrapper = document.getElementById("decrypt-wrapper");
+      const decryptBtn = document.getElementById("decrypt-btn");
+      const canvasContainer = document.getElementById("canvas-container");
+      const cornerControls = document.getElementById("corner-controls");
+      const replayBtn = document.getElementById("replay-btn");
+      const errorBanner = document.getElementById("error-banner");
+
+      // Application State
+      let isReadyToDecrypt = false;
+      let isDecrypted = false;
+      let sceneInitialized = false;
+
+      // Three.js Globals
+      let scene, camera, renderer, heartGroup, glowSprite;
+      let textParticles = [];
+      let animationFrameId = null;
+      let assemblyProgress = 0;
+      let startTime = 0;
+
+      // Interactive Camera / Heart Rotation State (Mouse & Touch)
+      let isDragging = false;
+      let previousPointer = { x: 0, y: 0 };
+      let targetRotation = { x: 0.06, y: 0 };
+      let currentRotation = { x: 0.06, y: 0 };
+      let rotationVelocity = { x: 0, y: 0.0055 };
+      let targetZoom = 34;
+      let currentZoom = 34;
+      let initialPinchDistance = null;
+
+      /**
+       * Displays a non-intrusive error message if WebGL or Three.js fails
+       */
+      function showError(message) {
+        errorBanner.textContent = message;
+        errorBanner.style.display = "block";
+      }
+
+      /**
+       * Subtle synthesized chime using Web Audio API upon decryption (no external files)
+       */
+      function playDecryptChime() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const now = ctx.currentTime;
+
+          const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6 warm chord
+          notes.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, now + idx * 0.065);
+
+            gain.gain.setValueAtTime(0.0001, now + idx * 0.065);
+            gain.gain.exponentialRampToValueAtTime(0.045, now + idx * 0.065 + 0.05);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.065 + 1.1);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.065);
+            osc.stop(now + idx * 0.065 + 1.15);
+          });
+        } catch (e) {
+          // Audio is optional; ignore if blocked by browser autoplay policy
+        }
+      }
+
+      /**
+       * Phase 1: Terminal Typing Sequence
+       */
+      function runTerminalSequence() {
+        const systemMessage = "[system] Initializing heart.PROTOCOL_v2.0...";
+        let charIndex = 0;
+
+        // Reset UI state
+        isReadyToDecrypt = false;
+        isDecrypted = false;
+        typedSystemText.textContent = "";
+        systemCursor.style.display = "inline-block";
+        statusText1.textContent = "One encrypted package found for Zara.";
+        statusLine1.classList.remove("visible");
+        decryptWrapper.classList.remove("ready");
+        terminalScreen.classList.remove("hidden-phase");
+        canvasContainer.classList.remove("active");
+        cornerControls.classList.remove("visible");
+
+        const typeInterval = setInterval(() => {
+          if (charIndex < systemMessage.length) {
+            typedSystemText.textContent += systemMessage.charAt(charIndex);
+            charIndex++;
+          } else {
+            clearInterval(typeInterval);
+            // Reveal encrypted package line and decrypt button
+            setTimeout(() => {
+              statusLine1.classList.add("visible");
+            }, 220);
+
+            setTimeout(() => {
+              decryptWrapper.classList.add("ready");
+              isReadyToDecrypt = true;
+            }, 520);
+          }
+        }, 28);
+      }
+
+      /**
+       * Creates a crisp high-DPI canvas texture containing "I love you"
+       */
+      function createLoveTextTexture() {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 128;
+        const ctx = canvas.getContext("2d");
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Soft outer pink glow baked into texture
+        ctx.shadowColor = "rgba(255, 77, 109, 0.85)";
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+
+        // Crisp readable typography
+        ctx.font = '500 50px "Inter", "Space Grotesk", sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText("I love you", canvas.width / 2, canvas.height / 2);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.needsUpdate = true;
+        return texture;
+      }
+
+      /**
+       * Creates a soft radial glow texture for the golden-rose heart core shimmer
+       */
+      function createCoreGlowTexture() {
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+
+        const gradient = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
+        gradient.addColorStop(0, "rgba(255, 200, 130, 0.42)");
+        gradient.addColorStop(0.35, "rgba(255, 77, 109, 0.22)");
+        gradient.addColorStop(0.7, "rgba(255, 10, 84, 0.06)");
+        gradient.addColorStop(1, "rgba(9, 9, 9, 0)");
+
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 256, 256);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.needsUpdate = true;
+        return texture;
+      }
+
+      /**
+       * Computes a 3D point on a volumetric parametric heart
+       * @param {number} t - Angle around heart contour [0, 2*PI]
+       * @param {number} layer - Depth layer [-1, 1] from back to front
+       * @param {number} radialScale - Scale from center [0..1]
+       */
+      function getHeartPoint3D(t, layer, radialScale) {
+        // Classic 2D parametric heart curve
+        const rawX = 16 * Math.pow(Math.sin(t), 3);
+        const rawY =
+          13 * Math.cos(t) -
+          5 * Math.cos(2 * t) -
+          2 * Math.cos(3 * t) -
+          Math.cos(4 * t);
+
+        // Cushion depth envelope: plump in center, tapers gracefully toward edges & bottom tip
+        const edgeFactor = Math.sqrt(Math.max(0, 1 - layer * layer));
+        const tipTaper = 0.72 + 0.28 * Math.sin(t);
+        const zDepth = 6.8 * layer * radialScale * Math.max(0.45, tipTaper);
+
+        const scale = 0.66 * radialScale * (0.35 + 0.65 * edgeFactor);
+
+        return new THREE.Vector3(
+          rawX * scale,
+          (rawY + 2.2) * scale,
+          zDepth
+        );
+      }
+
+      /**
+       * Initializes the Three.js 3D Scene & populates the 3D "I love you" Heart
+       */
+      function initThreeScene() {
+        if (typeof THREE === "undefined") {
+          showError("3D engine failed to load. Please check your internet connection and refresh.");
+          return;
+        }
+
+        scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x090909, 0.015);
+
+        const width = canvasContainer.clientWidth || window.innerWidth;
+        const height = canvasContainer.clientHeight || window.innerHeight;
+
+        camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
+        // Adjust initial camera distance for mobile vs desktop aspect ratio
+        targetZoom = width < 600 ? 44 : 34;
+        currentZoom = targetZoom;
+        camera.position.set(0, 0, currentZoom);
+
+        renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          alpha: true,
+          powerPreference: "high-performance"
+        });
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setClearColor(0x090909, 1);
+
+        canvasContainer.innerHTML = "";
+        canvasContainer.appendChild(renderer.domElement);
+
+        heartGroup = new THREE.Group();
+        scene.add(heartGroup);
+
+        // Central warm golden-rose volumetric glow sprite (recreates the video's warm center glow)
+        const glowTexture = createCoreGlowTexture();
+        const glowMaterial = new THREE.SpriteMaterial({
+          map: glowTexture,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          opacity: 0.75
+        });
+        glowSprite = new THREE.Sprite(glowMaterial);
+        glowSprite.scale.set(22, 20, 1);
+        glowSprite.position.set(0, 0.4, 0);
+        heartGroup.add(glowSprite);
+
+        // Shared "I love you" texture
+        const textTexture = createLoveTextTexture();
+
+        // Color palette matching the video's crimson, rose, soft pink, and warm gold shimmer
+        const palette = [
+          new THREE.Color("#ff0a54"),
+          new THREE.Color("#ff4d6d"),
+          new THREE.Color("#ff758f"),
+          new THREE.Color("#ff8fa3"),
+          new THREE.Color("#e01e5a"),
+          new THREE.Color("#ff5c8a")
+        ];
+
+        textParticles = [];
+
+        // 1. Crisp Outer Perimeter Ring (gives the sharp iconic heart silhouette)
+        const contourCount = 115;
+        for (let i = 0; i < contourCount; i++) {
+          const t = (i / contourCount) * Math.PI * 2;
+          const pos = getHeartPoint3D(t, 0, 1.0);
+          createTextSprite(pos, textTexture, palette, true);
+        }
+
+        // 2. Front & Back 3D Volumetric Shells (arranged in structured horizontal/curved rings)
+        const depthLayers = [-0.92, -0.72, -0.5, -0.25, 0.25, 0.5, 0.72, 0.92];
+        depthLayers.forEach((layer) => {
+          const ringDensity = Math.round(92 * Math.sqrt(Math.max(0.18, 1 - layer * layer)));
+          for (let i = 0; i < ringDensity; i++) {
+            const t = (i / ringDensity) * Math.PI * 2 + layer * 0.25;
+            const pos = getHeartPoint3D(t, layer, 0.98);
+            createTextSprite(pos, textTexture, palette, false);
+          }
+        });
+
+        // 3. Inner Core Volume Fillers (gives rich 3D density from every angle)
+        const innerCount = 150;
+        for (let i = 0; i < innerCount; i++) {
+          const t = Math.random() * Math.PI * 2;
+          const layer = (Math.random() * 2 - 1) * 0.8;
+          const radial = 0.35 + Math.random() * 0.58;
+          const pos = getHeartPoint3D(t, layer, radial);
+          createTextSprite(pos, textTexture, palette, false);
+        }
+
+        bindInteractionEvents();
+        sceneInitialized = true;
+      }
+
+      /**
+       * Creates an individual "I love you" 3D sprite with target & scattered positions
+       */
+      function createTextSprite(targetPos, texture, palette, isContour) {
+        const baseColor = palette[Math.floor(Math.random() * palette.length)].clone();
+
+        const material = new THREE.SpriteMaterial({
+          map: texture,
+          color: baseColor,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false
+        });
+
+        const sprite = new THREE.Sprite(material);
+
+        // Scattered starting position for the assembly animation after decryption
+        const angle = Math.random() * Math.PI * 2;
+        const spread = 18 + Math.random() * 26;
+        const startPos = new THREE.Vector3(
+          targetPos.x + Math.cos(angle) * spread,
+          targetPos.y + (Math.random() - 0.5) * 28,
+          targetPos.z + Math.sin(angle) * spread
+        );
+
+        sprite.position.copy(startPos);
+
+        const baseScaleX = isContour ? 3.15 : 2.75 + Math.random() * 0.45;
+        const baseScaleY = baseScaleX * 0.26;
+        sprite.scale.set(baseScaleX, baseScaleY, 1);
+
+        heartGroup.add(sprite);
+
+        textParticles.push({
+          sprite,
+          material,
+          startPos,
+          targetPos,
+          baseColor,
+          baseScaleX,
+          baseScaleY,
+          isContour,
+          phaseOffset: Math.random() * Math.PI * 2
+        });
+      }
+
+      /**
+       * Triggers the transition from terminal to 3D heart scene
+       */
+      function triggerDecryption() {
+        if (!isReadyToDecrypt || isDecrypted) return;
+        isDecrypted = true;
+
+        playDecryptChime();
+
+        // Update terminal status briefly as it fades out
+        statusText1.textContent = "Payload decrypted. Rendering heart.PROTOCOL...";
+        terminalScreen.classList.add("hidden-phase");
+
+        if (!sceneInitialized) {
+          initThreeScene();
+        } else {
+          resetParticlePositions();
+        }
+
+        assemblyProgress = 0;
+        startTime = performance.now();
+        currentRotation = { x: 0.05, y: -0.35 };
+        targetRotation = { x: 0.05, y: 0.15 };
+
+        canvasContainer.classList.add("active");
+        cornerControls.classList.add("visible");
+
+        if (!animationFrameId) {
+          animateLoop();
+        }
+      }
+
+      /**
+       * Resets particle start positions for replay
+       */
+      function resetParticlePositions() {
+        textParticles.forEach((p) => {
+          const angle = Math.random() * Math.PI * 2;
+          const spread = 18 + Math.random() * 26;
+          p.startPos.set(
+            p.targetPos.x + Math.cos(angle) * spread,
+            p.targetPos.y + (Math.random() - 0.5) * 28,
+            p.targetPos.z + Math.sin(angle) * spread
+          );
+          p.sprite.position.copy(p.startPos);
+          p.material.opacity = 0;
+        });
+      }
+
+      /**
+       * Main 60FPS Render & Animation Loop
+       */
+      function animateLoop() {
+        animationFrameId = requestAnimationFrame(animateLoop);
+
+        const now = performance.now();
+        const elapsed = (now - startTime) * 0.001; // seconds
+
+        // 1. Smoothly assemble particles from scattered space into the 3D heart
+        if (assemblyProgress < 1) {
+          assemblyProgress = Math.min(1, elapsed / 1.45);
+        }
+        // Cubic ease-out curve
+        const ease = 1 - Math.pow(1 - assemblyProgress, 3);
+
+        // 2. Heartbeat rhythm (subtle double-pulse lub-dub)
+        const beatCycle = (elapsed * 1.15) % 1;
+        const beat1 = Math.exp(-Math.pow((beatCycle - 0.15) * 14, 2));
+        const beat2 = 0.6 * Math.exp(-Math.pow((beatCycle - 0.32) * 14, 2));
+        const heartbeat = 1 + 0.045 * (beat1 + beat2) * ease;
+
+        // 3. Smooth rotation & zoom damping
+        if (!isDragging) {
+          targetRotation.y += rotationVelocity.y;
+          // Gentle floating tilt oscillation
+          targetRotation.x = 0.06 + Math.sin(elapsed * 0.7) * 0.06;
+        }
+
+        currentRotation.x += (targetRotation.x - currentRotation.x) * 0.08;
+        currentRotation.y += (targetRotation.y - currentRotation.y) * 0.08;
+        currentZoom += (targetZoom - currentZoom) * 0.08;
+
+        heartGroup.rotation.x = currentRotation.x;
+        heartGroup.rotation.y = currentRotation.y;
+        heartGroup.scale.set(heartbeat, heartbeat, heartbeat);
+        camera.position.z = currentZoom;
+
+        // 4. Centered warm golden-rose heartbeat glow right at the heart's core
+        const lightPos = new THREE.Vector3(0, 0.4, 1.5);
+
+        if (glowSprite) {
+          glowSprite.position.set(0, 0.4, 0);
+          const pulseScale = 1 + 0.16 * (beat1 + beat2);
+          glowSprite.scale.set(22 * pulseScale, 20 * pulseScale, 1);
+          glowSprite.material.opacity = (0.62 + 0.32 * (beat1 + beat2)) * ease;
+        }
+
+        const worldPos = new THREE.Vector3();
+        const goldTint = new THREE.Color("#ffd166");
+        const brightPink = new THREE.Color("#ff8fa3");
+        const deepCrimson = new THREE.Color("#9e0b36");
+
+        for (let i = 0; i < textParticles.length; i++) {
+          const p = textParticles[i];
+
+          // Interpolate position during entrance assembly
+          p.sprite.position.lerpVectors(p.startPos, p.targetPos, ease);
+
+          // Get world-space coordinates for depth shading & golden shimmer
+          p.sprite.getWorldPosition(worldPos);
+
+          // Depth factor: front (+Z) is bright & crisp, back (-Z) is deeper & softer
+          const depthNorm = THREE.MathUtils.clamp((worldPos.z + 7.5) / 15, 0, 1);
+
+          // Distance to sweeping warm golden-rose highlight zone
+          const distToLight = worldPos.distanceTo(lightPos);
+          const shimmerBoost = THREE.MathUtils.clamp(1 - distToLight / 9.5, 0, 1);
+
+          // Blend color: deep crimson in back -> vibrant pink in front -> warm gold in shimmer
+          p.material.color.copy(deepCrimson).lerp(p.baseColor, 0.35 + depthNorm * 0.65);
+          if (shimmerBoost > 0.05) {
+            p.material.color.lerp(brightPink, shimmerBoost * 0.45);
+            p.material.color.lerp(goldTint, Math.pow(shimmerBoost, 2) * 0.65);
+          }
+
+          // Opacity based on entrance ease + 3D depth
+          const targetOpacity = (p.isContour ? 0.52 : 0.32) + depthNorm * 0.68;
+          p.material.opacity = targetOpacity * ease;
+
+          // Subtle scale shimmer in the highlight zone
+          const scaleFactor = 1 + shimmerBoost * 0.14;
+          p.sprite.scale.set(
+            p.baseScaleX * scaleFactor,
+            p.baseScaleY * scaleFactor,
+            1
+          );
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      /**
+       * Mouse, Touch & Resize Event Listeners
+       */
+      function bindInteractionEvents() {
+        // Mouse Drag
+        canvasContainer.addEventListener("mousedown", (e) => {
+          isDragging = true;
+          previousPointer = { x: e.clientX, y: e.clientY };
+        });
+
+        window.addEventListener("mousemove", (e) => {
+          if (!isDragging) return;
+          const dx = e.clientX - previousPointer.x;
+          const dy = e.clientY - previousPointer.y;
+          targetRotation.y += dx * 0.0085;
+          targetRotation.x = THREE.MathUtils.clamp(
+            targetRotation.x + dy * 0.0065,
+            -0.85,
+            0.85
+          );
+          previousPointer = { x: e.clientX, y: e.clientY };
+        });
+
+        window.addEventListener("mouseup", () => {
+          isDragging = false;
+        });
+
+        // Mouse Wheel Zoom
+        canvasContainer.addEventListener(
+          "wheel",
+          (e) => {
+            e.preventDefault();
+            targetZoom = THREE.MathUtils.clamp(targetZoom + e.deltaY * 0.02, 18, 60);
+          },
+          { passive: false }
+        );
+
+        // Touch Drag & Pinch Zoom (Mobile Friendly)
+        canvasContainer.addEventListener(
+          "touchstart",
+          (e) => {
+            if (e.touches.length === 1) {
+              isDragging = true;
+              previousPointer = {
+                x: e.touches[0].clientX,
+                y: e.touches[0].clientY
+              };
+            } else if (e.touches.length === 2) {
+              isDragging = false;
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              initialPinchDistance = Math.hypot(dx, dy);
+            }
+          },
+          { passive: true }
+        );
+
+        canvasContainer.addEventListener(
+          "touchmove",
+          (e) => {
+            if (e.touches.length === 1 && isDragging) {
+              const dx = e.touches[0].clientX - previousPointer.x;
+              const dy = e.touches[0].clientY - previousPointer.y;
+              targetRotation.y += dx * 0.01;
+              targetRotation.x = THREE.MathUtils.clamp(
+                targetRotation.x + dy * 0.008,
+                -0.85,
+                0.85
+              );
+              previousPointer = {
+                x: e.touches[0].clientX,
+                y: e.touches[0].clientY
+              };
+            } else if (e.touches.length === 2 && initialPinchDistance) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const currentDistance = Math.hypot(dx, dy);
+              const delta = initialPinchDistance - currentDistance;
+              targetZoom = THREE.MathUtils.clamp(targetZoom + delta * 0.06, 18, 60);
+              initialPinchDistance = currentDistance;
+            }
+          },
+          { passive: true }
+        );
+
+        canvasContainer.addEventListener("touchend", () => {
+          isDragging = false;
+          initialPinchDistance = null;
+        });
+
+        // Responsive Window Resize
+        window.addEventListener("resize", () => {
+          if (!renderer || !camera) return;
+          const width = canvasContainer.clientWidth || window.innerWidth;
+          const height = canvasContainer.clientHeight || window.innerHeight;
+          camera.aspect = width / height;
+          camera.updateProjectionMatrix();
+          renderer.setSize(width, height);
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        });
+      }
+
+      // Trigger decryption on button click OR clicking anywhere on terminal screen
+      decryptBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerDecryption();
+      });
+
+      terminalScreen.addEventListener("click", () => {
+        triggerDecryption();
+      });
+
+      terminalScreen.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          triggerDecryption();
+        }
+      });
+
+      // Replay Button Handler
+      replayBtn.addEventListener("click", () => {
+        runTerminalSequence();
+      });
+
+      // Start Application on Window Load
+      window.addEventListener("load", () => {
+        runTerminalSequence();
+      });
+    })();
+  </script>
+</body>
+</html>
